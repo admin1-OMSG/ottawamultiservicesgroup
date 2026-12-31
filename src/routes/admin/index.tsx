@@ -14,6 +14,8 @@ import type {
   StatusSummary,
 } from "@/features/dashboard/types"
 import { supabase } from "@/lib/supabase"
+import { visitSummary, type VisitTotal } from "@/lib/visit-summary"
+import { useLanguage } from "@/lib/language"
 
 type AdminProfile = {
   id: string
@@ -81,6 +83,7 @@ function AdminDashboardPage() {
   const [dashboardData, setDashboardData] =
     useState<DashboardData>(initialDashboardData)
 
+  const [visitDays, setVisitDays] = useState<VisitTotal[]>([])
   const [recentQuotes, setRecentQuotes] = useState<RecentQuote[]>([])
   const [statusSummary, setStatusSummary] = useState<StatusSummary[]>([])
   const [popularServices, setPopularServices] = useState<PopularService[]>([])
@@ -160,6 +163,14 @@ function AdminDashboardPage() {
 
   async function loadDashboardData(componentIsMounted = true) {
     const errors: string[] = []
+    // The optional counter must never prevent other dashboard data from loading.
+    try {
+      const result = await supabase.from("omsg_daily_visits")
+        .select("day,visits,limited").order("day", { ascending: false }).limit(16)
+      if (componentIsMounted) setVisitDays(result.error ? [] : result.data ?? [])
+    } catch {
+      if (componentIsMounted) setVisitDays([])
+    }
 
     try {
       const dashboardResult = await getDashboardStats()
@@ -330,6 +341,8 @@ function AdminDashboardPage() {
         }}
       />
 
+      <VisitOverview rows={visitDays} />
+
       <section><h2 className="mb-3 text-lg font-bold text-slate-950">Financial snapshot</h2><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><MoneyOverview label="Operating revenue" value={dashboardData.operatingRevenue}/><MoneyOverview label="Operating expenses" value={dashboardData.operatingExpenses}/><MoneyOverview label="Operating result" value={dashboardData.operatingResult}/><MoneyOverview label="Due to partners" value={dashboardData.partnerDue}/></div></section>
 
       <section className="grid gap-6 lg:grid-cols-3">
@@ -401,3 +414,38 @@ function OverviewMetric({icon,label,value,note}:{icon:React.ReactNode;label:stri
 }
 
 function MoneyOverview({label,value}:{label:string;value:number}){return <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-sm font-medium text-slate-500">{label}</p><p className={`mt-2 text-2xl font-bold ${value<0?"text-red-700":"text-slate-950"}`}>{new Intl.NumberFormat("en-CA",{style:"currency",currency:"CAD"}).format(value)}</p></article>}
+
+function VisitOverview({ rows }: { rows: VisitTotal[] }) {
+  const fr = useLanguage().language === "fr"
+  const summary = visitSummary(rows)
+  const labels = fr
+    ? ["Aujourd’hui", "Hier", "7 derniers jours complets", "7 jours précédents"]
+    : ["Today", "Yesterday", "Last 7 complete days", "Previous 7 days"]
+  return (
+    <section aria-labelledby="visit-count-title" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" data-i18n-ignore="true">
+      <h2 id="visit-count-title" className="text-lg font-bold text-slate-950">
+        {fr ? "Visites actives du site" : "Active website visits"}
+      </h2>
+      <p className="mt-1 text-sm text-slate-600">
+        {fr ? "Heure d’Ottawa. Une visite commence après accord et interaction. Une nouvelle visite est comptée après 30 minutes d’inactivité."
+          : "Ottawa time. A visit starts with consent and interaction. A new visit is counted after 30 minutes of inactivity."}
+      </p>
+      {summary ? <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {summary.map((v,i) => (
+          <div className="rounded-xl bg-slate-50 p-4" key={i}>
+            <dt className="text-sm font-medium text-slate-600">{labels[i]}</dt>
+            <dd className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
+              {v.total === null ? "—" : v.total}
+              {v.total !== null && v.partial && <span className="block text-xs font-normal text-slate-600">{fr ? "Période partielle" : "Partial period"}</span>}
+              {v.limited && <span className="block text-xs font-medium text-amber-800">{fr ? "Limite de comptage atteinte" : "Counting limit reached"}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl> : <p className="mt-3 text-sm" role="status">{fr ? "Mesure indisponible." : "Measurement unavailable."}</p>}
+      <p className="mt-3 text-xs text-slate-600">
+        {fr ? "Les administrateurs, les tests identifiés et les robots détectés sont exclus. Le tiret indique une période antérieure à la mesure."
+          : "Excludes administrators, marked tests and detected bots. A dash means the period predates measurement."}
+      </p>
+    </section>
+  )
+}
